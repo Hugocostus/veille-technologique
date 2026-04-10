@@ -1,0 +1,519 @@
+const API_KEY = "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"; // Remplacez par votre clé
+const GMAIL_LABEL = 'xxxxxxxxxxxxxx';//label de reception des mails google alerte
+const RESUME_LABEL = 'xxxxxxxxxxxxxx'; //label de reception des résumés
+
+function summarizerAlerts() {
+  const label = GmailApp.getUserLabelByName(GMAIL_LABEL);
+  
+  // Vérifier si le label existe
+  if (!label) {
+    Logger.log("Le label '" + GMAIL_LABEL + "' n'existe pas.");
+    Logger.log("Création du label...");
+    GmailApp.createLabel(GMAIL_LABEL);
+    Logger.log("Label créé. Veuillez ajouter des e-mails à ce label et relancer le script.");
+    return;
+  }
+  
+  // Créer ou récupérer le label "Résumé"
+  let resumeLabel = GmailApp.getUserLabelByName(RESUME_LABEL);
+  if (!resumeLabel) {
+    Logger.log("Création du label '" + RESUME_LABEL + "'...");
+    resumeLabel = GmailApp.createLabel(RESUME_LABEL);
+  }
+  
+  const threads = label.getThreads();
+  
+  // Vérifier s'il y a des threads
+  if (threads.length === 0) {
+    Logger.log("Aucun e-mail trouvé avec le label '" + GMAIL_LABEL + "'");
+    return;
+  }
+  
+  Logger.log("Traitement de " + threads.length + " thread(s)...");
+  
+  threads.forEach(thread => {
+    if (thread.isUnread()) {
+      const messages = thread.getMessages();
+      const lastMessage = messages[messages.length - 1];
+      const content = lastMessage.getPlainBody();
+      
+      // Extraction et analyse du contenu
+      const summary = callAiToSummarize(content);
+      
+      // Vérifier si le résumé indique qu'aucun article n'est pertinent
+      if (summary.includes("[AUCUN ARTICLE PERTINENT]")) {
+        Logger.log("⚠️ Aucun concept pertinent dans : " + thread.getFirstMessageSubject());
+        thread.markRead();
+        return;
+      }
+      
+      // Convertir le résumé en HTML
+      const htmlBody = convertToHTML(summary, thread.getFirstMessageSubject());
+      
+      // Envoyer le résumé par e-mail avec HTML
+      GmailApp.sendEmail(
+        Session.getActiveUser().getEmail(), 
+        "📚 Veille Technologique : " + thread.getFirstMessageSubject(), 
+        summary, // Version texte brut pour compatibilité
+        {
+          htmlBody: htmlBody
+        }
+      );
+      
+      // Attendre un peu pour que l'email soit bien envoyé
+      Utilities.sleep(2000);
+      
+      // Appliquer le label "Résumé" au dernier email envoyé
+      const sentThreads = GmailApp.search('subject:"📚 Veille Technologique : ' + thread.getFirstMessageSubject() + '" in:sent', 0, 1);
+      if (sentThreads.length > 0) {
+        sentThreads[0].addLabel(resumeLabel);
+        Logger.log("✅ Label 'Résumé' appliqué");
+      }
+      
+      // Marquer comme lu pour ne pas le retraiter
+      thread.markRead();
+      
+      Logger.log("✅ Résumé envoyé pour : " + thread.getFirstMessageSubject());
+    }
+  });
+  
+  Logger.log("Traitement terminé.");
+}
+
+function convertToHTML(text, subject) {
+  // Échapper le HTML pour éviter les injections
+  let html = text
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;');
+  
+  // Template HTML avec styles modernes - Thème sombre
+  let htmlContent = `
+<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="UTF-8">
+  <style>
+    body {
+      font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+      line-height: 1.8;
+      color: #e0e0e0;
+      max-width: 900px;
+      margin: 0 auto;
+      padding: 20px;
+      background-color: #000000;
+    }
+    .container {
+      background-color: #1a1a1a;
+      border-radius: 12px;
+      box-shadow: 0 4px 16px rgba(102, 126, 234, 0.3);
+      overflow: hidden;
+      border: 1px solid #2a2a2a;
+    }
+    .header {
+      background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+      color: white;
+      padding: 30px;
+      text-align: center;
+    }
+    .header h1 {
+      margin: 0;
+      font-size: 24px;
+      font-weight: 600;
+    }
+    .content {
+      padding: 30px;
+    }
+    .concept-section {
+      margin-bottom: 50px;
+      padding-bottom: 40px;
+      border-bottom: 2px solid #2a2a2a;
+    }
+    .concept-section:last-child {
+      border-bottom: none;
+    }
+    .concept-title {
+      color: #a5b4fc;
+      font-size: 22px;
+      font-weight: 700;
+      margin-bottom: 25px;
+      line-height: 1.3;
+      text-align: center;
+      padding: 20px;
+      background: linear-gradient(135deg, rgba(102, 126, 234, 0.15) 0%, rgba(118, 75, 162, 0.15) 100%);
+      border-radius: 8px;
+      border-left: 4px solid #667eea;
+    }
+    .section-heading {
+      color: #c4b5fd;
+      font-size: 16px;
+      font-weight: 700;
+      margin-top: 30px;
+      margin-bottom: 15px;
+      text-transform: uppercase;
+      letter-spacing: 0.5px;
+    }
+    .priority-section {
+      background: linear-gradient(135deg, rgba(102, 126, 234, 0.15) 0%, rgba(118, 75, 162, 0.15) 100%);
+      padding: 20px;
+      border-radius: 8px;
+      margin: 20px 0;
+      border-left: 4px solid #667eea;
+    }
+    .subsection-title {
+      color: #d1d5db;
+      font-weight: 600;
+      margin-top: 20px;
+      margin-bottom: 12px;
+      font-size: 15px;
+    }
+    p {
+      margin: 12px 0;
+      text-align: justify;
+      color: #d1d5db;
+    }
+    .bibliography {
+      background-color: #0a0a0a;
+      padding: 20px;
+      border-radius: 8px;
+      margin-top: 25px;
+      border: 1px solid #2a2a2a;
+    }
+    .bibliography-title {
+      color: #9ca3af;
+      font-size: 14px;
+      font-weight: 600;
+      margin-bottom: 12px;
+      text-transform: uppercase;
+      letter-spacing: 0.5px;
+    }
+    .source-item {
+      color: #9ca3af;
+      font-size: 13px;
+      margin: 8px 0;
+      padding-left: 15px;
+      line-height: 1.6;
+    }
+    .source-link {
+      color: #818cf8;
+      text-decoration: none;
+      word-break: break-all;
+    }
+    .source-link:hover {
+      color: #a5b4fc;
+      text-decoration: underline;
+    }
+    .divider {
+      height: 2px;
+      background: linear-gradient(to right, #667eea, #764ba2);
+      margin: 30px 0;
+      border: none;
+    }
+    .footer {
+      text-align: center;
+      padding: 20px;
+      background-color: #0a0a0a;
+      color: #6b7280;
+      font-size: 12px;
+      border-top: 1px solid #2a2a2a;
+    }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <div class="header">
+      <h1>Veille Technologique - Concepts Clés</h1>
+      <p style="margin: 10px 0 0 0; font-size: 14px; opacity: 0.9;">${escapeHTML(subject)}</p>
+    </div>
+    <div class="content">
+`;
+
+  // Traiter le contenu ligne par ligne
+  const lines = html.split('\n');
+  let currentSection = '';
+  let inPrioritySection = false;
+  let inBibliography = false;
+  
+  for (let i = 0; i < lines.length; i++) {
+    let line = lines[i].trim();
+    
+    if (!line) continue;
+    
+    // Détection du séparateur de concept
+    if (line.includes('━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━')) {
+      if (currentSection) {
+        if (inBibliography) {
+          htmlContent += '</div>'; // Fermer bibliography
+          inBibliography = false;
+        }
+        if (inPrioritySection) {
+          htmlContent += '</div>'; // Fermer priority-section
+          inPrioritySection = false;
+        }
+        htmlContent += '</div>'; // Fermer concept-section
+      }
+      htmlContent += '<div class="concept-section">';
+      currentSection = 'concept';
+      continue;
+    }
+    
+    // Détection du titre de concept (commence par "CONCEPT")
+    if (line.startsWith('CONCEPT ') && line.includes(':')) {
+      htmlContent += `<div class="concept-title">${line}</div>`;
+      continue;
+    }
+    
+    // Détection des sections principales
+    if (line.includes('PRÉSENTATION DU CONCEPT') || line.includes('PRESENTATION DU CONCEPT')) {
+      htmlContent += '<div class="section-heading">Présentation du Concept</div>';
+      continue;
+    }
+    
+    if (line.includes('ANALYSE TECHNIQUE APPROFONDIE')) {
+      if (inPrioritySection) htmlContent += '</div>';
+      htmlContent += '<div class="priority-section">';
+      htmlContent += '<div class="section-heading">⭐ Analyse Technique Approfondie</div>';
+      inPrioritySection = true;
+      continue;
+    }
+    
+    if (line.includes('APPLICATIONS ET CONTEXTES')) {
+      if (inPrioritySection) {
+        htmlContent += '</div>';
+        inPrioritySection = false;
+      }
+      htmlContent += '<div class="section-heading">Applications et Contextes d\'Usage</div>';
+      continue;
+    }
+    
+    if (line.includes('IMPACT ET IMPLICATIONS STRATÉGIQUES') || line.includes('IMPACT ET IMPLICATIONS STRATEGIQUES')) {
+      if (inPrioritySection) htmlContent += '</div>';
+      htmlContent += '<div class="priority-section">';
+      htmlContent += '<div class="section-heading">⭐ Impact et Implications Stratégiques</div>';
+      inPrioritySection = true;
+      continue;
+    }
+    
+    if (line.includes('TENDANCES ET PERSPECTIVES')) {
+      if (inPrioritySection) {
+        htmlContent += '</div>';
+        inPrioritySection = false;
+      }
+      htmlContent += '<div class="section-heading">Tendances et Perspectives</div>';
+      continue;
+    }
+    
+    // Détection de la bibliographie
+    if (line.includes('SOURCES POUR CE CONCEPT') || line.includes('SOURCES POUR CE CONCEPT')) {
+      if (inPrioritySection) {
+        htmlContent += '</div>';
+        inPrioritySection = false;
+      }
+      htmlContent += '<div class="bibliography">';
+      htmlContent += '<div class="bibliography-title">Sources pour ce concept</div>';
+      inBibliography = true;
+      continue;
+    }
+    
+    // Détection des liens dans la bibliographie
+    if (inBibliography) {
+      // Si c'est un URL (commence par http)
+      if (line.match(/^https?:\/\//)) {
+        htmlContent += `<div class="source-item"><a href="${line}" class="source-link" target="_blank">${line}</a></div>`;
+        continue;
+      }
+      // Sinon c'est un titre d'article ou source
+      htmlContent += `<div class="source-item">${line}</div>`;
+      continue;
+    }
+    
+    // Détection des sous-sections (titres qui ne sont pas des URLs)
+    if (!line.match(/^https?:\/\//) && line.match(/^[A-ZÀÂÄÇÈÉÊËÏÎÔÖÙÛÜ][a-zàâäçèéêëïîôöùûü\s&amp;']+$/)) {
+      htmlContent += `<div class="subsection-title">${line}</div>`;
+      continue;
+    }
+    
+    // Paragraphes normaux
+    htmlContent += `<p>${line}</p>`;
+  }
+  
+  // Fermer les balises ouvertes
+  if (inBibliography) {
+    htmlContent += '</div>';
+  }
+  if (inPrioritySection) {
+    htmlContent += '</div>';
+  }
+  if (currentSection) {
+    htmlContent += '</div>';
+  }
+  
+  // Fermer le HTML
+  htmlContent += `
+    </div>
+    <div class="footer">
+      Généré automatiquement par votre système de veille technologique
+    </div>
+  </div>
+</body>
+</html>
+`;
+  
+  return htmlContent;
+}
+
+function escapeHTML(text) {
+  return text
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#039;');
+}
+
+function callAiToSummarize(text) {
+  // Utiliser gemini-2.5-flash (le plus récent et performant)
+  const url = "https://generativelanguage.googleapis.com/v1/models/gemini-2.5-flash:generateContent?key=" + API_KEY;
+  
+  const prompt = `Tu es un étudiant en technologie qui effectue une veille technologique approfondie et exigeante.
+
+🎯 TA MISSION : Analyser l'ENSEMBLE des articles de cette alerte Google et identifier les concepts, idées ou technologies les plus importants et innovants qui ressortent de toute cette lecture. Tu dois en sélectionner entre 1 et 3 maximum, en privilégiant toujours la qualité sur la quantité.
+
+APPROCHE TRANSVERSALE
+Ne te concentre pas sur les articles individuellement. Regarde plutôt la vue d'ensemble de tout ce qui a été lu. Identifie les concepts, technologies ou idées les plus significatifs qui émergent. Ces concepts peuvent être mentionnés dans un ou plusieurs articles. Privilégie ce qui est vraiment nouveau, disruptif, ou stratégiquement important. Si rien n'est vraiment pertinent ou innovant, réponds simplement "[AUCUN ARTICLE PERTINENT]".
+
+CRITÈRES DE SÉLECTION
+Choisis entre 1 et 3 concepts selon leur pertinence réelle. Un concept peut être une technologie, une tendance, une innovation, ou un changement de paradigme. Privilégie la diversité en sélectionnant des concepts différents plutôt que des variations du même sujet. Surtout, privilégie la qualité : mieux vaut 1 concept vraiment pertinent que 3 concepts dont 2 seraient vagues ou inutiles.
+
+⚠️ RÈGLE ABSOLUE DE RÉDACTION : ZÉRO LISTE À PUCES
+Tu dois rédiger EXCLUSIVEMENT en prose continue et fluide. Chaque section doit être composée de paragraphes bien construits qui s'enchaînent logiquement les uns après les autres. JAMAIS de tirets, JAMAIS de puces, JAMAIS de listes numérotées. Même pour énumérer plusieurs éléments, tu dois les intégrer dans des phrases complètes et des paragraphes cohérents.
+
+Par exemple, au lieu d'écrire :
+"Les applications incluent :
+- Le secteur de la santé
+- L'industrie automobile
+- Les services financiers"
+
+Tu dois écrire :
+"Ce concept trouve ses applications dans plusieurs secteurs stratégiques. Le domaine de la santé l'utilise pour améliorer le diagnostic précoce et personnaliser les traitements. L'industrie automobile l'intègre dans ses systèmes de conduite autonome et de maintenance prédictive. Les services financiers, quant à eux, l'exploitent pour détecter les fraudes en temps réel et optimiser la gestion des risques."
+
+STRUCTURE POUR CHAQUE CONCEPT
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+CONCEPT [numéro] : [NOM DU CONCEPT/TECHNOLOGIE/IDÉE]
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+PRÉSENTATION DU CONCEPT
+Rédige un paragraphe explicatif. Commence par expliquer ce qu'est ce concept, cette technologie ou cette idée de manière détaillée. Décris ensuite son fonctionnement et ses caractéristiques principales en prose continue. Développe le contexte dans lequel ce concept émerge et les problématiques qu'il cherche à résoudre. Chaque idée doit être développée dans un paragraphe distinct qui s'enchaîne logiquement avec le précédent.
+
+ANALYSE TECHNIQUE APPROFONDIE 
+Cette section exige une prose particulièrement riche et développée. Commence par expliquer en profondeur comment ce concept fonctionne techniquement, en détaillant les innovations sous-jacentes et les technologies utilisées. Enchaîne ensuite sur ce qui le différencie des approches existantes et pourquoi cette différence est significative. Développe dans un autre paragraphe les défis techniques que ce concept doit relever et ses limitations potentielles. Conclus cette analyse par une évaluation du niveau de maturité technologique, en précisant si on est au stade de la recherche, du prototype, de la production ou de l'adoption massive. Tous ces éléments doivent former une narration technique cohérente et approfondie.
+
+APPLICATIONS ET CONTEXTES D'USAGE
+Décris les applications concrètes de ce concept à travers plusieurs paragraphes bien articulés. Commence par les applications actuelles déjà déployées, puis enchaîne sur les potentiels d'usage futurs. Explique dans quels secteurs et contextes il est ou sera utilisé, en développant chaque domaine d'application dans des phrases complètes et fluides. Analyse ensuite les cas d'usage les plus pertinents et les bénéfices concrets qu'ils apportent, en construisant une argumentation progressive et logique.
+
+TENDANCES ET PERSPECTIVES
+Conclus l'analyse de ce concept par un paragraphe prospectif. Analyse les tendances qui se dessinent autour de ce concept en expliquant leur logique d'émergence. Explore ensuite les évolutions futures probables en argumentant pourquoi elles sont attendues. Développe les synergies possibles avec d'autres technologies et leurs implications. Termine par une réflexion sur les implications à moyen et long terme, en construisant une vision prospective cohérente et réfléchie.
+
+ SOURCES POUR CE CONCEPT
+[Titre de l'article 1] - [Nom de la publication/source]
+[URL de l'article 1]
+
+[Titre de l'article 2] - [Nom de la publication/source]
+[URL de l'article 2]
+
+[Continue pour tous les articles pertinents]
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+RAPPELS CRITIQUES
+Privilégie absolument la qualité sur la quantité. Rédige entre 1 et 3 concepts selon leur pertinence réelle. Écris EXCLUSIVEMENT en prose fluide et continue, avec des paragraphes riches qui s'enchaînent logiquement. AUCUNE liste à puces, AUCUN tiret, AUCUNE énumération formatée. Les sections "Analyse technique approfondie" et "Impact et implications stratégiques" doivent être particulièrement développées avec de multiples paragraphes. Sois analytique et critique, pas simplement descriptif. Fais des liens entre les concepts, contextualise tes analyses, et explique le "pourquoi" et le "comment" en profondeur. Chaque paragraphe doit apporter une réflexion nouvelle tout en s'inscrivant dans une progression logique.
+
+Voici le contenu de l'alerte Google à analyser :
+
+${text}
+
+Rédige ta synthèse en français, de manière professionnelle, structurée et très approfondie, en prose pure et continue.`;
+  
+  const payload = {
+    "contents": [{
+      "parts":[{
+        "text": prompt
+      }]
+    }]
+  };
+  
+  const options = {
+    "method" : "post",
+    "contentType": "application/json",
+    "payload" : JSON.stringify(payload),
+    "muteHttpExceptions": true
+  };
+  
+  try {
+    const response = UrlFetchApp.fetch(url, options);
+    const responseCode = response.getResponseCode();
+    
+    if (responseCode !== 200) {
+      Logger.log("Erreur HTTP " + responseCode + ": " + response.getContentText());
+      return "Erreur lors de la génération du résumé (Code: " + responseCode + ")";
+    }
+    
+    const json = JSON.parse(response.getContentText());
+    return json.candidates[0].content.parts[0].text;
+  } catch (e) {
+    Logger.log("Erreur API : " + e.toString());
+    return "Erreur lors de la génération du résumé : " + e.toString();
+  }
+}
+
+// Fonction pour voir les modèles disponibles
+function voirModelesDisponibles() {
+  Logger.log("========================================");
+  Logger.log("Récupération des modèles disponibles...");
+  Logger.log("========================================");
+  
+  const url = "https://generativelanguage.googleapis.com/v1/models?key=" + API_KEY;
+  
+  const options = {
+    "method": "get",
+    "muteHttpExceptions": true
+  };
+  
+  try {
+    const response = UrlFetchApp.fetch(url, options);
+    const responseCode = response.getResponseCode();
+    
+    if (responseCode !== 200) {
+      Logger.log("❌ Erreur HTTP " + responseCode);
+      Logger.log(response.getContentText());
+      return;
+    }
+    
+    const json = JSON.parse(response.getContentText());
+    
+    if (json.models && json.models.length > 0) {
+      Logger.log("✅ " + json.models.length + " modèle(s) trouvé(s) :\n");
+      
+      json.models.forEach((model, index) => {
+        Logger.log("--- Modèle " + (index + 1) + " ---");
+        Logger.log("Nom: " + model.name);
+        Logger.log("Nom d'affichage: " + model.displayName);
+        Logger.log("Description: " + (model.description || "N/A"));
+        
+        if (model.supportedGenerationMethods) {
+          Logger.log("Méthodes supportées: " + model.supportedGenerationMethods.join(", "));
+        }
+        
+        Logger.log("");
+      });
+    } else {
+      Logger.log("⚠️ Aucun modèle trouvé");
+    }
+    
+  } catch (e) {
+    Logger.log("❌ Erreur : " + e.toString());
+  }
+  
+  Logger.log("========================================");
+}
